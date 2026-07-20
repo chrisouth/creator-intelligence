@@ -1,0 +1,83 @@
+{
+  "name": "WF-Creator-Query",
+  "description": "MCP server. Exposes one tool, search_creator_content(creator, query), which calls the Query Engine to run a per-creator namespace-scoped vector search and returns the result to any connected MCP client (e.g. Claude Desktop).",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "authentication": "none",
+        "path": "REPLACE_WITH_YOUR_OWN_PATH"
+      },
+      "id": "576e6008-530f-44f5-81b0-1f56adc46cf2",
+      "name": "Creator MCP Server",
+      "type": "@n8n/n8n-nodes-langchain.mcpTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        112
+      ],
+      "webhookId": "REPLACE_WITH_GENERATED_WEBHOOK_ID",
+      "notes": "SECURITY: two things before real use. (1) PATH: replace REPLACE_WITH_YOUR_OWN_PATH with a long, random, non-guessable string (e.g. a UUID). The path is part of your endpoint URL; a guessable path plus a guessable hostname is an open door. (2) AUTH: authentication is set to 'none' here, matching the reference build (personal, low-stakes use). If you deploy this for anything beyond solo experimentation, change authentication to a bearer token or header auth. An open, unauthenticated MCP endpoint pointed at your own vector store and API spend is a real exposure if the URL ever leaks. n8n will generate a new webhookId automatically on import/activation; you don't need to set one manually."
+    },
+    {
+      "parameters": {
+        "description": "Search a specific creator's transcripts for passages relevant to a topic or question. Use this to answer questions about what a creator has said. Always supply the creator slug (lowercase, hyphenated, e.g. jane-doe) and the search query.",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_QUERY_ENGINE_WORKFLOW_ID"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "creator": "={{ $fromAI('creator', 'The creator slug to scope the search to, lowercase hyphenated, e.g. jane-doe') }}",
+            "query": "={{ $fromAI('query', 'The topic or question to search the creator transcripts for') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "creator",
+              "displayName": "creator",
+              "required": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "query",
+              "displayName": "query",
+              "required": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        }
+      },
+      "id": "d156a220-f0dc-481c-b23c-ec5a94c6cf31",
+      "name": "search_creator_content",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.2,
+      "position": [
+        80,
+        336
+      ],
+      "notes": "After importing WF-Creator-Query-Engine, replace REPLACE_WITH_QUERY_ENGINE_WORKFLOW_ID with its actual workflow ID."
+    }
+  ],
+  "connections": {
+    "search_creator_content": {
+      "ai_tool": [
+        [
+          {
+            "node": "Creator MCP Server",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

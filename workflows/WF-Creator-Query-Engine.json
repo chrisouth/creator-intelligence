@@ -1,0 +1,47 @@
+{
+  "name": "WF-Creator-Query-Engine",
+  "description": "RAG engine sub-workflow (Pinecone). Inputs: creator (slug, used as the Pinecone namespace) + query. Runs a namespace-scoped similarity search over that creator's transcript chunks and returns the top matches. Called by the MCP server workflow.",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": { "values": [{ "name": "creator" }, { "name": "query" }] }
+      },
+      "id": "e041083f-da7a-47a9-a605-3bb8105d401d",
+      "name": "Query Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 112]
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "pineconeIndex": { "__rl": true, "mode": "id", "value": "YOUR_PINECONE_INDEX_NAME" },
+        "prompt": "={{ $json.query }}",
+        "topK": 6,
+        "options": { "pineconeNamespace": "={{ $json.creator }}" }
+      },
+      "id": "a115e1ad-95fe-4021-8a7f-a718c30b5f8f",
+      "name": "Search Creator Content",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [224, 112],
+      "notes": "topK=6 is a reasonable default; raise it if you want broader context per query at the cost of more tokens downstream."
+    },
+    {
+      "parameters": { "options": { "dimensions": 1536 } },
+      "id": "7403c1ac-b717-4903-9916-925fc123fc8f",
+      "name": "Query Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [304, 336],
+      "notes": "Must match the embedding model/dimensions used at ingest time (see Worker workflow's OpenAI Embeddings node)."
+    }
+  ],
+  "connections": {
+    "Query Input": { "main": [[{ "node": "Search Creator Content", "type": "main", "index": 0 }]] },
+    "Query Embeddings": { "ai_embedding": [[{ "node": "Search Creator Content", "type": "ai_embedding", "index": 0 }]] }
+  }
+}

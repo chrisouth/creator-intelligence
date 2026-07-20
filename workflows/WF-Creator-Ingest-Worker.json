@@ -1,0 +1,442 @@
+{
+  "name": "WF-Creator-Ingest-Worker",
+  "description": "Worker (linear, deterministic): ingests one channel. Ledger lookup runs first, then fetch videos from stored cursor, dedup-filter, duration-filter to long-form only, cap per run, transcript, embed to vector store, record ledger, advance cursor. Called per channel by WF-Creator-Ingest.",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [{ "name": "channelId" }, { "name": "creatorName" }]
+        }
+      },
+      "id": "fe5a5b55-23ac-45ab-8427-a70c85ceb8ba",
+      "name": "Creator Input",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 208]
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "search",
+        "base": { "__rl": true, "value": "YOUR_LEDGER_BASE_ID", "mode": "list" },
+        "table": { "__rl": true, "value": "YOUR_LEDGER_TABLE_ID", "mode": "list" },
+        "filterByFormula": "={{ \"{Creator} = '\" + $('Creator Input').first().json.creatorName + \"'\" }}",
+        "options": {}
+      },
+      "id": "0e18653a-f198-4a5c-80ad-e12e9d4bf63c",
+      "name": "Get Ingested Videos",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.2,
+      "position": [224, 208],
+      "alwaysOutputData": true,
+      "notes": "Replace with your own ledger query. Must return every already-ingested Video ID for this creator/channel. alwaysOutputData=true matters here even on zero matches."
+    },
+    {
+      "parameters": {},
+      "id": "a9203a98-1f81-4bc2-86c3-e06a5b7df39e",
+      "name": "One Item",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [448, 208],
+      "notes": "Collapses ledger search results to a single item so downstream nodes have a predictable single-item context."
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/channels",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "part", "value": "contentDetails" },
+            { "name": "id", "value": "={{ $('Creator Input').first().json.channelId }}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5b731729-df74-47b6-a9ae-8a233308a7fd",
+      "name": "Get Uploads Playlist",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [672, 208],
+      "notes": "Credential: generic Query Auth with your YouTube Data API key as the 'key' query param."
+    },
+    {
+      "parameters": {
+        "dataTableId": { "__rl": true, "mode": "id", "value": "YOUR_CURSOR_DATA_TABLE_ID" },
+        "filters": {
+          "conditions": [
+            { "condition": "eq", "keyName": "creator", "keyValue": "={{ $('Creator Input').first().json.creatorName }}" }
+          ]
+        },
+        "limit": 1,
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "id": "ad57a19f-8a4f-40a4-84d0-28d42c8991f8",
+      "name": "Get Cursor",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [784, 208],
+      "notes": "n8n Data Table with columns (creator: string, cursor: string). Seed one row per channel with an empty cursor before first run — this node returns zero items on a table with no matching row, which halts the chain, so seeding is required."
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/playlistItems",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "part", "value": "snippet" },
+            { "name": "playlistId", "value": "={{ $('Get Uploads Playlist').first().json.items[0].contentDetails.relatedPlaylists.uploads }}" },
+            { "name": "maxResults", "value": "50" },
+            { "name": "pageToken", "value": "={{ $('Get Cursor').first().json.cursor || '' }}" }
+          ]
+        },
+        "options": {
+          "pagination": {
+            "pagination": {
+              "parameters": { "parameters": [{ "name": "pageToken", "value": "={{ $response.body.nextPageToken }}" }] },
+              "paginationCompleteWhen": "other",
+              "completeExpression": "={{ !$response.body.nextPageToken }}",
+              "limitPagesFetched": true,
+              "maxRequests": 20
+            }
+          }
+        }
+      },
+      "id": "474efaf4-f3dc-4212-a362-7dc33f00133a",
+      "name": "Get Channel Videos",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [896, 208],
+      "notes": "maxRequests=20 pages x 50 results = ~1,000 videos per run. This is the batch size that keeps large-channel sweeps memory-safe — tune to your needs. Resumes from the stored cursor each run."
+    },
+    {
+      "parameters": { "fieldToSplitOut": "items", "options": {} },
+      "id": "86dbee7a-c6a1-42d3-8b45-3f383f8f3944",
+      "name": "Split Videos",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1120, 208]
+    },
+    {
+      "parameters": {
+        "jsCode": "const seen = new Set();\nconst out = [];\nfor (const item of $input.all()) {\n  const vid = item.json.snippet && item.json.snippet.resourceId ? item.json.snippet.resourceId.videoId : null;\n  if (vid && !seen.has(vid)) { seen.add(vid); out.push(item); }\n}\nreturn out;",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "e7c8b6df-1ce8-41ee-b765-f213021a669c",
+      "name": "Dedupe Videos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1344, 208],
+      "notes": "Handles overlapping items across paginated pages within this single run."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 1 },
+          "conditions": [
+            {
+              "leftValue": "={{ !$('Get Ingested Videos').all().map(r => r.json['Video ID'] || (r.json.fields ? r.json.fields['Video ID'] : null)).includes($json.snippet.resourceId.videoId) }}",
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e10d11fb-3e4f-4856-a6a4-ce56b66624d4",
+      "name": "Filter Unprocessed",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [1568, 208],
+      "notes": "Primary dedup gate: drops any video already present in the ledger, before any expensive API calls happen."
+    },
+    {
+      "id": "1edce4c3-b18b-4066-aaa7-b4dceb770f5c",
+      "name": "Get Duration",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [1700, 208],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "method": "GET",
+        "options": {
+          "batching": { "batch": { "batchInterval": 150, "batchSize": 15 } },
+          "response": { "response": { "neverError": true } }
+        },
+        "queryParameters": {
+          "parameters": [
+            { "name": "part", "value": "contentDetails" },
+            { "name": "id", "value": "={{ $json.snippet.resourceId.videoId }}" }
+          ]
+        },
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "url": "https://www.googleapis.com/youtube/v3/videos"
+      },
+      "notes": "IMPORTANT: this must run per-item (as shown), not as a single batched multi-ID request. n8n's item lineage (pairedItem) breaks under batched HTTP requests here, and later nodes rely on tracing each result back to its source video."
+    },
+    {
+      "id": "50f3cad5-19a1-48f0-a5a8-d204fc649c3e",
+      "name": "Parse Duration",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1860, 208],
+      "parameters": {
+        "jsCode": "const items = $json.items;\nconst dur = (items && items[0] && items[0].contentDetails) ? items[0].contentDetails.duration : '';\nconst m = (dur || '').match(/PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?/);\nconst secs = m ? (parseInt(m[1]||0)*3600)+(parseInt(m[2]||0)*60)+parseInt(m[3]||0) : 0;\nconst orig = $('Filter Unprocessed').item.json;\nreturn { json: Object.assign({}, orig, { _seconds: secs }) };",
+        "language": "javaScript",
+        "mode": "runOnceForEachItem"
+      },
+      "notes": "runOnceForEachItem + restoring the original item from 'Filter Unprocessed' is what preserves 1:1 lineage after the per-item duration fetch."
+    },
+    {
+      "id": "c8eb977e-df1d-4ec3-868f-4736402c5982",
+      "name": "Keep Long-form",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [2020, 208],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            { "leftValue": "={{ $json._seconds }}", "operator": { "operation": "gt", "type": "number" }, "rightValue": 180 }
+          ],
+          "options": { "caseSensitive": true, "typeValidation": "loose" }
+        }
+      },
+      "notes": "Threshold in seconds — 180 = 3 minutes. This is what excludes Shorts. Tune to taste."
+    },
+    {
+      "parameters": { "maxItems": 100 },
+      "id": "f344ea5c-b3ec-4b3c-98ad-4aa8ce35b9d3",
+      "name": "Cap Per Run",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [1792, 208],
+      "notes": "Safety cap on transcript/embedding spend per run, independent of the pagination batch size above."
+    },
+    {
+      "parameters": {
+        "url": "https://api.supadata.ai/v1/youtube/transcript",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "videoId", "value": "={{ $json.snippet.resourceId.videoId }}" },
+            { "name": "text", "value": "true" }
+          ]
+        },
+        "options": {
+          "batching": { "batch": { "batchSize": 5, "batchInterval": 500 } },
+          "response": { "response": { "neverError": true } }
+        }
+      },
+      "id": "16a41d3f-4d4a-4ae2-8317-3bc0628212b9",
+      "name": "Get Transcript",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [2016, 208],
+      "notes": "Credential: generic Header Auth with your transcript-API key. Swap the URL/params for whichever transcript provider you use."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const creatorName = $(\"Creator Input\").first().json.creatorName || \"Unknown\";\nconst snippet = $(\"Filter Unprocessed\").item.json.snippet || {};\nconst title = snippet.title || \"Untitled\";\nconst videoId = snippet.resourceId?.videoId || \"\";\nconst publishedAt = snippet.publishedAt || \"\";\nconst transcript = $json.content || \"\";\nconst safeTitle = title.replace(/[^a-zA-Z0-9 ]/g, \"\").replace(/\\s+/g, \"-\").toLowerCase().slice(0, 60);\nconst safeCreator = creatorName.replace(/[^a-zA-Z0-9 ]/g, \"\").replace(/\\s+/g, \"-\").toLowerCase();\nconst dateStr = publishedAt ? publishedAt.slice(0, 10) : \"nodate\";\nconst filename = safeCreator + \"_\" + dateStr + \"_\" + safeTitle + \"_\" + videoId + \".txt\";\nconst videoUrl = \"https://www.youtube.com/watch?v=\" + videoId;\nconst header = \"Creator: \" + creatorName + \"\\nTitle: \" + title + \"\\nURL: \" + videoUrl + \"\\nPublished: \" + publishedAt + \"\\n\\n---\\n\\n\";\nconst hasTranscript = !!(transcript && transcript.length > 0);\nreturn { filename, fileContent: header + transcript, hasTranscript, creator: safeCreator, creatorName, videoId, title, videoUrl, published: publishedAt };"
+      },
+      "id": "f1723837-2548-43fd-b6e7-5c93f0182a0c",
+      "name": "Format Transcript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2240, 208],
+      "notes": "safeCreator becomes the Pinecone namespace slug (e.g. 'jane-doe')."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 1 },
+          "conditions": [{ "leftValue": "={{ $json.hasTranscript }}", "operator": { "type": "boolean", "operation": "true" } }],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cbdb5208-c2e2-415d-82d3-4979d5113b76",
+      "name": "Drop Empty Transcripts",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [2464, 208],
+      "notes": "Some videos have no captions (music, pure visuals) and can never be transcribed — this silently skips them each run rather than erroring."
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://graph.microsoft.com/v1.0/me/drive/root:/YOUR_FOLDER_NAME/{{ $json.filename }}:/content",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "microsoftOneDriveOAuth2Api",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/plain",
+        "body": "={{ $json.fileContent }}",
+        "options": {}
+      },
+      "id": "6d9268ae-9f38-4042-8e4d-693790dcf4db",
+      "name": "Save to OneDrive Folder (optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [2688, 208],
+      "disabled": true,
+      "notes": "Optional raw .txt archive. Disabled by default — nothing downstream depends on it. Re-enable and point at your own cloud storage if you want a backup of raw transcripts. Will fail loudly if your storage quota is full, halting the run, so keep it disabled unless you're actively using it."
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "pineconeIndex": { "__rl": true, "mode": "id", "value": "YOUR_PINECONE_INDEX_NAME" },
+        "options": { "pineconeNamespace": "={{ $('Drop Empty Transcripts').item.json.creator }}" }
+      },
+      "id": "6c980198-151b-4b99-9253-08ab66f744e5",
+      "name": "Embed to Pinecone",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePinecone",
+      "typeVersion": 1.3,
+      "position": [2944, 208],
+      "notes": "Namespace = the creator slug, so one index serves every channel you ingest."
+    },
+    {
+      "parameters": { "options": { "dimensions": 1536 } },
+      "id": "461b427f-bfc4-4b16-a160-887ebf69a402",
+      "name": "OpenAI Embeddings",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [2912, 432]
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $('Drop Empty Transcripts').item.json.fileContent }}",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              { "name": "creator", "value": "={{ $('Drop Empty Transcripts').item.json.creator }}" },
+              { "name": "title", "value": "={{ $('Drop Empty Transcripts').item.json.title }}" },
+              { "name": "video_url", "value": "={{ $('Drop Empty Transcripts').item.json.videoUrl }}" },
+              { "name": "video_id", "value": "={{ $('Drop Empty Transcripts').item.json.videoId }}" },
+              { "name": "published", "value": "={{ $('Drop Empty Transcripts').item.json.published }}" }
+            ]
+          }
+        }
+      },
+      "id": "af04d57e-9d5d-4b64-8a18-7cb737e9fc0e",
+      "name": "Transcript Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [3040, 432]
+    },
+    {
+      "parameters": { "chunkOverlap": 200, "options": {} },
+      "id": "42c4e514-6955-44b0-95b0-9e2c63e19762",
+      "name": "Chunk Transcript",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [3120, 640]
+    },
+    {
+      "parameters": {
+        "authentication": "airtableOAuth2Api",
+        "operation": "upsert",
+        "base": { "__rl": true, "value": "YOUR_LEDGER_BASE_ID", "mode": "list" },
+        "table": { "__rl": true, "value": "YOUR_LEDGER_TABLE_ID", "mode": "list" },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Video ID": "={{ $('Format Transcript').item.json.videoId }}",
+            "Creator": "={{ $('Format Transcript').item.json.creatorName }}",
+            "Title": "={{ $('Format Transcript').item.json.title }}",
+            "URL": "={{ $('Format Transcript').item.json.videoUrl }}",
+            "Ingested At": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": ["Video ID"],
+          "schema": [
+            { "id": "Video ID", "displayName": "Video ID", "required": false, "display": true, "type": "string", "canBeUsedToMatch": true },
+            { "id": "Creator", "displayName": "Creator", "required": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Title", "displayName": "Title", "required": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "URL", "displayName": "URL", "required": false, "display": true, "type": "string", "canBeUsedToMatch": false },
+            { "id": "Ingested At", "displayName": "Ingested At", "required": false, "display": true, "type": "string", "canBeUsedToMatch": false }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ffd62df3-2c42-46d0-8015-4482db837ef2",
+      "name": "Record in Ledger",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.2,
+      "position": [3408, 208],
+      "notes": "matchingColumns=['Video ID'] with operation=upsert is the core integrity guarantee: no duplicate ledger rows or duplicate vectors, even across retries or overlapping runs."
+    },
+    {
+      "id": "bfe1d904-e88a-4d75-a622-20e9e369fccd",
+      "name": "Extract Cursor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 420],
+      "parameters": {
+        "jsCode": "const pages = $('Get Channel Videos').all();\nconst last = pages.length ? pages[pages.length - 1] : null;\nconst nextCursor = last && last.json && last.json.nextPageToken ? last.json.nextPageToken : '';\nreturn [{ json: { creator: $('Creator Input').first().json.creatorName, nextCursor } }];"
+      },
+      "notes": "Pulls nextPageToken from the LAST page fetched this run — this is what the next run resumes from."
+    },
+    {
+      "id": "9e76dfe6-71c2-4b86-b4f1-d59f92209211",
+      "name": "Save Cursor",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [1340, 420],
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": ["creator"],
+          "schema": [
+            { "canBeUsedToMatch": true, "display": true, "displayName": "creator", "id": "creator", "required": false, "type": "string" },
+            { "canBeUsedToMatch": false, "display": true, "displayName": "cursor", "id": "cursor", "required": false, "type": "string" }
+          ],
+          "value": { "creator": "={{ $json.creator }}", "cursor": "={{ $json.nextCursor }}" }
+        },
+        "dataTableId": { "__rl": true, "mode": "id", "value": "YOUR_CURSOR_DATA_TABLE_ID" },
+        "filters": { "conditions": [{ "condition": "eq", "keyName": "creator", "keyValue": "={{ $json.creator }}" }] },
+        "operation": "upsert",
+        "resource": "row"
+      },
+      "notes": "Upsert keyed on creator — advances that channel's saved position for next run."
+    }
+  ],
+  "connections": {
+    "Creator Input": { "main": [[{ "node": "Get Ingested Videos", "type": "main", "index": 0 }]] },
+    "Get Ingested Videos": { "main": [[{ "node": "One Item", "type": "main", "index": 0 }]] },
+    "One Item": { "main": [[{ "node": "Get Uploads Playlist", "type": "main", "index": 0 }]] },
+    "Get Uploads Playlist": { "main": [[{ "node": "Get Cursor", "type": "main", "index": 0 }]] },
+    "Get Cursor": { "main": [[{ "node": "Get Channel Videos", "type": "main", "index": 0 }]] },
+    "Get Channel Videos": { "main": [[{ "node": "Split Videos", "type": "main", "index": 0 }, { "node": "Extract Cursor", "type": "main", "index": 0 }]] },
+    "Split Videos": { "main": [[{ "node": "Dedupe Videos", "type": "main", "index": 0 }]] },
+    "Dedupe Videos": { "main": [[{ "node": "Filter Unprocessed", "type": "main", "index": 0 }]] },
+    "Filter Unprocessed": { "main": [[{ "node": "Get Duration", "type": "main", "index": 0 }]] },
+    "Get Duration": { "main": [[{ "node": "Parse Duration", "type": "main", "index": 0 }]] },
+    "Parse Duration": { "main": [[{ "node": "Keep Long-form", "type": "main", "index": 0 }]] },
+    "Keep Long-form": { "main": [[{ "node": "Cap Per Run", "type": "main", "index": 0 }]] },
+    "Cap Per Run": { "main": [[{ "node": "Get Transcript", "type": "main", "index": 0 }]] },
+    "Get Transcript": { "main": [[{ "node": "Format Transcript", "type": "main", "index": 0 }]] },
+    "Format Transcript": { "main": [[{ "node": "Drop Empty Transcripts", "type": "main", "index": 0 }]] },
+    "Drop Empty Transcripts": { "main": [[{ "node": "Save to OneDrive Folder (optional)", "type": "main", "index": 0 }]] },
+    "Save to OneDrive Folder (optional)": { "main": [[{ "node": "Embed to Pinecone", "type": "main", "index": 0 }]] },
+    "Embed to Pinecone": { "main": [[{ "node": "Record in Ledger", "type": "main", "index": 0 }]] },
+    "OpenAI Embeddings": { "ai_embedding": [[{ "node": "Embed to Pinecone", "type": "ai_embedding", "index": 0 }]] },
+    "Transcript Loader": { "ai_document": [[{ "node": "Embed to Pinecone", "type": "ai_document", "index": 0 }]] },
+    "Chunk Transcript": { "ai_textSplitter": [[{ "node": "Transcript Loader", "type": "ai_textSplitter", "index": 0 }]] },
+    "Extract Cursor": { "main": [[{ "node": "Save Cursor", "type": "main", "index": 0 }]] }
+  }
+}

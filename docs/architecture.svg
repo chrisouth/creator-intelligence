@@ -1,0 +1,98 @@
+<svg viewBox="0 0 1120 700" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#475569"/>
+    </marker>
+    <marker id="arrS" markerWidth="9" markerHeight="9" refX="1" refY="4" orient="auto">
+      <path d="M8,0 L0,4 L8,8 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1120" height="700" fill="#ffffff"/>
+  <text x="60" y="52" font-size="22" font-weight="700" fill="#0f172a">Creator Intelligence &#183; architecture</text>
+
+  <!-- Orchestrator -->
+  <rect x="60" y="84" width="300" height="64" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+  <text x="210" y="110" font-size="15" font-weight="600" fill="#1e293b" text-anchor="middle">Orchestrator &#183; WF-Creator-Ingest</text>
+  <text x="210" y="130" font-size="12" fill="#64748b" text-anchor="middle">scheduled or manual trigger</text>
+  <line x1="210" y1="148" x2="210" y2="204" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="222" y="182" font-size="11.5" fill="#64748b">runs once per active channel</text>
+
+  <!-- Worker container -->
+  <rect x="60" y="210" width="300" height="428" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+  <text x="210" y="236" font-size="15" font-weight="600" fill="#1e293b" text-anchor="middle">Worker &#183; WF-Creator-Ingest-Worker</text>
+  <text x="210" y="254" font-size="11.5" fill="#64748b" text-anchor="middle">one channel &#183; one batch (~1,000 videos) per run</text>
+
+  <!-- Steps -->
+  <g stroke="#94a3b8" stroke-width="1" fill="#ffffff">
+    <rect x="76" y="268" width="268" height="44" rx="8"/>
+    <rect x="76" y="319" width="268" height="44" rx="8"/>
+    <rect x="76" y="370" width="268" height="44" rx="8"/>
+    <rect x="76" y="421" width="268" height="44" rx="8"/>
+    <rect x="76" y="472" width="268" height="44" rx="8"/>
+    <rect x="76" y="523" width="268" height="44" rx="8"/>
+    <rect x="76" y="574" width="268" height="44" rx="8"/>
+  </g>
+  <g fill="#4f46e5">
+    <circle cx="97" cy="290" r="11"/><circle cx="97" cy="341" r="11"/><circle cx="97" cy="392" r="11"/>
+    <circle cx="97" cy="443" r="11"/><circle cx="97" cy="494" r="11"/><circle cx="97" cy="545" r="11"/>
+    <circle cx="97" cy="596" r="11"/>
+  </g>
+  <g font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">
+    <text x="97" y="294">1</text><text x="97" y="345">2</text><text x="97" y="396">3</text>
+    <text x="97" y="447">4</text><text x="97" y="498">5</text><text x="97" y="549">6</text><text x="97" y="600">7</text>
+  </g>
+  <g font-size="13" fill="#1e293b">
+    <text x="116" y="294">Read cursor</text>
+    <text x="116" y="345">Fetch uploads page &#183; YouTube API</text>
+    <text x="116" y="396">Dedup vs ledger</text>
+    <text x="116" y="447">Duration filter &#183; long-form only</text>
+    <text x="116" y="498">Transcribe &#183; Supadata</text>
+    <text x="116" y="549">Embed &#183; OpenAI embeddings</text>
+    <text x="116" y="600">Record ledger &#183; advance cursor</text>
+  </g>
+
+  <!-- Cursor store -->
+  <rect x="470" y="240" width="180" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <ellipse cx="560" cy="240" rx="90" ry="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="560" y="278" font-size="14" font-weight="600" fill="#1e293b" text-anchor="middle">Cursor store</text>
+  <text x="560" y="297" font-size="11.5" fill="#64748b" text-anchor="middle">pageToken per channel</text>
+
+  <!-- Ledger -->
+  <rect x="470" y="396" width="180" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <ellipse cx="560" cy="396" rx="90" ry="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+  <text x="560" y="434" font-size="14" font-weight="600" fill="#1e293b" text-anchor="middle">Ledger</text>
+  <text x="560" y="453" font-size="11.5" fill="#64748b" text-anchor="middle">dedup gate + audit trail</text>
+
+  <!-- Store links -->
+  <line x1="344" y1="290" x2="466" y2="278" stroke="#475569" stroke-width="1.5" marker-start="url(#arrS)" marker-end="url(#arr)"/>
+  <text x="405" y="266" font-size="11" fill="#64748b" text-anchor="middle">read (1) &#183; advance (7)</text>
+  <line x1="344" y1="392" x2="466" y2="424" stroke="#475569" stroke-width="1.5" marker-start="url(#arrS)" marker-end="url(#arr)"/>
+  <text x="405" y="392" font-size="11" fill="#64748b" text-anchor="middle">check (3) &#183; upsert (7)</text>
+
+  <!-- Embed to Pinecone -->
+  <path d="M 344 545 C 600 545, 720 470, 752 302" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="565" y="522" font-size="11" fill="#64748b" text-anchor="middle">vectors &#183; namespace per channel</text>
+
+  <!-- Pinecone -->
+  <rect x="760" y="222" width="290" height="72" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="1.5"/>
+  <ellipse cx="905" cy="222" rx="145" ry="10" fill="#ecfeff" stroke="#0891b2" stroke-width="1.5"/>
+  <text x="905" y="258" font-size="14" font-weight="600" fill="#1e293b" text-anchor="middle">Pinecone index</text>
+  <text x="905" y="277" font-size="11.5" fill="#64748b" text-anchor="middle">one index &#183; namespace per channel</text>
+
+  <line x1="905" y1="304" x2="905" y2="356" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="917" y="336" font-size="11" fill="#64748b">similarity search &#183; top K</text>
+
+  <!-- MCP server -->
+  <rect x="760" y="360" width="290" height="92" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5"/>
+  <text x="905" y="384" font-size="14" font-weight="600" fill="#1e293b" text-anchor="middle">MCP query server &#183; WF-Creator-Query</text>
+  <text x="905" y="406" font-size="12" fill="#334155" text-anchor="middle" font-family="Consolas, Menlo, monospace">search_creator_content(creator, query)</text>
+  <text x="905" y="428" font-size="11.5" fill="#64748b" text-anchor="middle">calls WF-Creator-Query-Engine (RAG sub-workflow)</text>
+
+  <line x1="905" y1="452" x2="905" y2="502" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- Client -->
+  <rect x="760" y="506" width="290" height="60" rx="10" fill="#f5e6dc" stroke="#c15f3c" stroke-width="1.5"/>
+  <text x="905" y="541" font-size="14" font-weight="600" fill="#1e293b" text-anchor="middle">Claude Desktop / any MCP client</text>
+
+  <text x="60" y="676" font-size="11.5" fill="#94a3b8">n8n &#183; YouTube Data API v3 &#183; Supadata &#183; OpenAI embeddings &#183; Pinecone &#183; MCP</text>
+</svg>
